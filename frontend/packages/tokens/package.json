@@ -1,0 +1,9 @@
+{
+  "name": "@qimu/tokens",
+  "version": "0.1.0",
+  "private": true,
+  "description": "设计令牌（唯一来源：UI/UX 规范 6.8，禁止散落魔法色值）",
+  "exports": {
+    "./tokens.css": "./tokens.css"
+  }
+}

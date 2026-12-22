@@ -1,0 +1,97 @@
+stages:
+  - lint
+  - test
+  - migrate
+  - build
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+
+# ------------------------------------------------------------------
+# 后端：Ruff + mypy
+# ------------------------------------------------------------------
+backend:lint:
+  stage: lint
+  image: python:3.12-slim
+  changes:
+    - backend/**/*
+  script:
+    - cd backend
+    - pip install -e ".[dev]"
+    - ruff check app tests alembic
+    - mypy app
+
+# ------------------------------------------------------------------
+# 前端：TypeScript(+ ESLint 于 M1-05 启用)
+# ------------------------------------------------------------------
+frontend:typecheck:
+  stage: lint
+  image: node:22-alpine
+  changes:
+    - frontend/**/*
+  script:
+    - cd frontend
+    - npm ci
+    - npm run typecheck
+
+# ------------------------------------------------------------------
+# 后端：单元测试 + 接口测试（SQLite/无外部依赖阶段；M1-02 起切 Postgres service）
+# ------------------------------------------------------------------
+backend:test:
+  stage: test
+  image: python:3.12-slim
+  needs: ["backend:lint"]
+  script:
+    - cd backend
+    - pip install -e ".[dev]"
+    - pytest -q
+  artifacts:
+    when: always
+    reports:
+      junit: backend/report.xml
+
+# ------------------------------------------------------------------
+# 迁移演练：PostgreSQL 15 上执行 upgrade head 并可逆 downgrade（数据库设计文档 9.1）
+# 需要在项目变量中配置 CI JWT_SECRET 等；此处使用一次性测试库密码
+# ------------------------------------------------------------------
+backend:migrate-check:
+  stage: test
+  image: python:3.12-slim
+  services:
+    - name: postgres:15-alpine
+      alias: postgres
+  variables:
+    POSTGRES_USER: qimu
+    POSTGRES_PASSWORD: qimu_ci_pwd
+    POSTGRES_DB: qimu_ci
+    DATABASE_URL: postgresql+asyncpg://qimu:qimu_ci_pwd@postgres:5432/qimu_ci
+    JWT_SECRET: ci-only-secret
+  needs: []
+  script:
+    - cd backend
+    - pip install -e "."
+    - alembic upgrade head
+    - alembic downgrade base
+    - alembic upgrade head
+
+# ------------------------------------------------------------------
+# 镜像构建（仅 main / release 分支）
+# ------------------------------------------------------------------
+build:images:
+  stage: build
+  image: docker:27-cli
+  services:
+    - docker:27-dind
+  needs: ["backend:test", "frontend:typecheck"]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH =~ /^release\//'
+  script:
+    - docker build -t "$CI_REGISTRY_IMAGE/api:$CI_COMMIT_SHORT_SHA" ./backend
+    - docker build -t "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHORT_SHA" ./frontend
+    - |
+      if [ -n "$CI_REGISTRY" ]; then
+        echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+        docker push "$CI_REGISTRY_IMAGE/api:$CI_COMMIT_SHORT_SHA"
+        docker push "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHORT_SHA"
+      fi

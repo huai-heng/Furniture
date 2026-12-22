@@ -1,0 +1,8 @@
+{
+  "name": "@qimu/ui-shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "双端共享基础组件（M1-05 起随首页区块抽象补充）",
+  "type": "module",
+  "main": "src/index.ts"
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@qimu/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "由 /openapi.json 生成的类型与请求函数（禁止手写接口类型）",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "generate": "openapi-typescript http://localhost:8000/openapi.json -o src/schema.d.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.4.1"
+  }
+}

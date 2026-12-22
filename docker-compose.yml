@@ -1,0 +1,166 @@
+name: qimu-web
+
+# 9 服务拓扑严格对应《开发技术文档》2.2：nginx / frontend / api / worker / beat / postgres / redis / elasticsearch / minio
+# 说明：仅用于 local / dev / staging；生产密钥与域名证书由运维环境注入，不写入本文件
+
+x-backend-env: &backend-env
+  APP_ENV: ${APP_ENV:-local}
+  DEFAULT_LANG: ${DEFAULT_LANG:-zh-CN}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qimu}:${POSTGRES_PASSWORD:-qimu_dev_pwd}@postgres:5432/${POSTGRES_DB:-qimu}
+  REDIS_URL: redis://redis:6379/0
+  ELASTICSEARCH_URL: http://elasticsearch:9200
+  JWT_SECRET: ${JWT_SECRET:-change-me-in-prod}
+  JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+  OSS_ENDPOINT: http://minio:9000
+  OSS_ACCESS_KEY: ${MINIO_ROOT_USER:-qimu_minio}
+  OSS_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-qimu_minio_pwd}
+  OSS_BUCKET: ${OSS_BUCKET:-qimu-media}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-465}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMS_PROVIDER: ${SMS_PROVIDER:-}
+  SMS_KEY: ${SMS_KEY:-}
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-qimu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-qimu_dev_pwd}
+      POSTGRES_DB: ${POSTGRES_DB:-qimu}
+      TZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-qimu} -d ${POSTGRES_DB:-qimu}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  elasticsearch:
+    image: elasticsearch:8.15.3
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  minio:
+    image: minio/minio:RELEASE.2024-09-13T20-26-02Z
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-qimu_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-qimu_minio_pwd}
+    volumes:
+      - miniodata:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+    # 本地/开发：先迁移后启动；生产发布由流水线单独执行迁移（技术文档 12.1）
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  worker:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+    command: ["celery", "-A", "app.core.celery.celery_app", "worker", "-l", "info"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  beat:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+    command: ["celery", "-A", "app.core.celery.celery_app", "beat", "-l", "info"]
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: "no"
+    command: ["sh", "-c", "rm -rf /export/* && cp -a /out/web/. /export/ && mkdir -p /export/admin && cp -a /out/admin/. /export/admin/"]
+    volumes:
+      - frontend_dist:/export
+
+  nginx:
+    image: nginx:1.25-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - frontend_dist:/var/www/qimu:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  redisdata:
+  esdata:
+  miniodata:
+  frontend_dist:

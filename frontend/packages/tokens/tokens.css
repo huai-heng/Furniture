@@ -1,0 +1,24 @@
+/* 设计令牌 · 唯一来源：《栖木家居官网_UIUX设计规范文档》v1.5 第 6.8 节（逐字落地，不得增删改色值） */
+:root{
+  /* 品牌色 */
+  --wood-900:#2E241D; --wood-800:#3E3128; --wood-700:#544335;
+  --cream-50:#FDFBF7; --cream-100:#F7F2E9; --cream-200:#EDE4D5;
+  --gold:#B08D57; --gold-light:#C9A876;
+  --ink:#2A2521; --ink-light:#6B6259; --ink-muted:#9A9086;
+  --border:#E5DCCB; --white:#FFFFFF;
+  /* 规范新增：无障碍修正色 */
+  --gold-text:#876737; --gold-btn-bg:#2E241D; --footer-muted:#B7AA9A;
+  /* 阴影与层级 */
+  --shadow-sm:0 2px 12px rgba(46,36,29,.06);
+  --shadow-md:0 8px 30px rgba(46,36,29,.12);
+  --z-nav:40; --z-drop:45; --z-bar:50; --z-mobile:60; --z-toast:100;
+  /* 字体与动效 */
+  --font-serif:'Noto Serif SC','Cormorant Garamond',serif;
+  --font-sans:'Noto Sans SC','Cormorant Garamond',sans-serif;
+  --font-en:'Cormorant Garamond',serif;
+  --ease:cubic-bezier(.22,.61,.36,1);
+}
+:focus-visible{outline:2px solid var(--gold-text);outline-offset:3px;border-radius:2px}
+/* 焦点环统一用 --gold-text #876737（白底 5.22:1 / 米白 4.68:1）；
+   深底场景改用 --gold-light #C9A876。 */
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
